@@ -41,7 +41,7 @@ class MusicPlayer {
 public:
     MusicPlayer();
     ~MusicPlayer();
-    bool init(const std::string& dataDir); // false: no decoder or no audio device
+    bool init(const std::string& dataDir, const std::vector<std::string>& gameFolders); // roots for local music/ replacements
     // _bgmgo(v): bit 29 stop now; bits 25 / 26 / 27 fade out over 40 / 10 / 20 frames and stop;
     // otherwise play track v & 0xff (0..kBgmTracks - 1, _BGM_FILE) from its start - the same track
     // again too (_setbgm_caf).
@@ -62,6 +62,7 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
     std::string dataDir_;
+    std::vector<std::string> gameFolders_;
     VitaReader vita_, android_;
     int track_ = -1;
     float volume_ = 0.8f, fade_ = 1.0f, fadeStep_ = 0.0f;

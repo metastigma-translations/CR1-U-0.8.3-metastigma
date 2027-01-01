@@ -12,7 +12,6 @@
 #include "audio/at9.hpp"
 #include "core/file.hpp"
 #include "core/timing.hpp"
-#include "platform/paths.hpp"
 
 #ifdef CR_HAVE_FAAD2
 #include <neaacdec.h>
@@ -285,11 +284,12 @@ bool MusicPlayer::playingVita() const { return impl_ && impl_->stream && impl_->
 bool MusicPlayer::playingAndroid() const { return impl_ && impl_->stream && impl_->ogg; }
 bool MusicPlayer::ready() const { return impl_ && impl_->device; }
 
-bool MusicPlayer::init(const std::string& dataDir) {
+bool MusicPlayer::init(const std::string& dataDir, const std::vector<std::string>& gameFolders) {
 #if !defined(CR_HAVE_FAAD2)
     SDL_Log("music: built without an AAC decoder (FAAD2): the Vita's or Android's tracks only");
 #endif
     dataDir_ = dataDir;
+    gameFolders_ = gameFolders;
     impl_ = std::make_unique<Impl>();
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) return false;
     impl_->device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
@@ -315,7 +315,7 @@ void MusicPlayer::command(uint32_t v) {
     // User-supplied replacements are checked only when a track is requested.
     // CR1's own track names and loop points remain authoritative; external files
     // are tried before the Vita, Android and built-in sources.
-    for (const std::string& root : gameFolders()) {
+    for (const std::string& root : gameFolders_) {
         for (const char* extension : {".flac", ".wav", ".wave", ".aiff", ".aif", ".aifc", ".m4a", ".mp3", ".ogg", ".opus"}) {
             const std::string path = root + "music/" + kBgmFile[t] + extension;
             SDL_PathInfo pathInfo{};

@@ -30,6 +30,7 @@
 #include <memory>
 #include <SDL3/SDL_main.h>
 #include "app/app.hpp"
+#include "platform/paths.hpp"
 #include "platform/atomic_file.hpp"
 #ifdef _WIN32
 #include <fcntl.h>
@@ -1530,7 +1531,7 @@ SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
     if (hdBundled) app->video.hdTextures = true; // (the build's own: on, unless settings.ini turns it off)
     if (!startSound(*app)) SDL_Log("sound effects unavailable");
     else SDL_Log("%d sound effects", app->sound.entries());
-    if (!app->music.init(app->dataDir)) SDL_Log("music unavailable");
+    if (!app->music.init(app->dataDir, cr::gameFolders())) SDL_Log("music unavailable");
     vitaAudio(*app);
     loadMix(*app);
     for (int i = 1; i < argc; ++i) // (over the stored setting; captures read it earlier)
