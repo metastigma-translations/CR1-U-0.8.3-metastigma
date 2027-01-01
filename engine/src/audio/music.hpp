@@ -8,7 +8,7 @@
 // sample-exactly at the Android build's own point (its SLBgmPlay's ov_pcm_seek). Optional
 // replacements in music/bgmNN.{flac,wav,aiff,m4a,mp3,ogg,opus} take priority; CR1's loop points
 // are scaled to the replacement rate. The order: external, Vita, Android, then the data.
- // See docs/FORMATS.md ("Music"), docs/ANDROID.md.
+// See docs/FORMATS.md ("Music"), docs/ANDROID.md.
 
 #include <cstdint>
 #include <functional>

@@ -720,15 +720,22 @@ struct ExternalMusic::Impl {
         }
         if (kind == Kind::Mp3) {
             int total = 0;
+            bool justSought = false;
             while (total < maxFrames) {
                 const drmp3_uint64 frames = drmp3_read_pcm_frames_s16(
                     &mp3, drmp3_uint64(maxFrames - total),
                     output + size_t(total) * size_t(channelCount));
                 if (frames > 0) {
                     total += int(frames);
+                    justSought = false;
                     continue;
                 }
-                if (loopFrame < 0 || !drmp3_seek_to_pcm_frame(&mp3, drmp3_uint64(loopFrame))) break;
+                // VBR files may not expose their duration. Permit one seek without
+                // decoded progress so a short replacement cannot spin if its loop
+                // point lies beyond EOF.
+                if (loopFrame < 0 || justSought ||
+                    !drmp3_seek_to_pcm_frame(&mp3, drmp3_uint64(loopFrame))) break;
+                justSought = true;
             }
             return total;
         }
