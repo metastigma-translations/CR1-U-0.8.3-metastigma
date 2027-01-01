@@ -67,6 +67,10 @@ add_library(crcore STATIC
     src/scene/smooth.cpp
     src/audio/sound.cpp
     src/audio/music.cpp
+    src/audio/external_music.cpp
+    src/audio/dr_flac_impl.c
+    src/audio/dr_mp3_impl.c
+    src/audio/minimp4_impl.c
     src/audio/at9.cpp
     src/audio/scream.cpp
     src/assets/psarc.cpp
@@ -133,6 +137,68 @@ elseif(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/faad2/libfaad/decoder.c)
 else()
     message(STATUS "Music: FAAD2 not found, music disabled")
 endif()
+
+# External Ogg Opus decoding. Ogg and Opus are fetched at fixed upstream releases
+# and linked statically; opusfile's HTTP client is omitted because replacements are local files only.
+# stb_vorbis (already built above) handles Ogg Vorbis.
+if(DEFINED BUILD_SHARED_LIBS)
+    set(_CR_RESTORE_BUILD_SHARED_LIBS TRUE)
+    set(_CR_SAVED_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
+else()
+    set(_CR_RESTORE_BUILD_SHARED_LIBS FALSE)
+endif()
+set(BUILD_SHARED_LIBS OFF)
+set(INSTALL_DOCS OFF)
+set(INSTALL_PKG_CONFIG_MODULE OFF)
+set(INSTALL_CMAKE_PACKAGE_MODULE OFF)
+FetchContent_Declare(ogg
+    GIT_REPOSITORY https://github.com/xiph/ogg.git
+    GIT_TAG v1.3.6
+    GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(ogg)
+
+set(OPUS_BUILD_SHARED_LIBRARY OFF)
+set(OPUS_BUILD_TESTING OFF)
+set(OPUS_BUILD_PROGRAMS OFF)
+set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF)
+set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF)
+FetchContent_Declare(opus
+    GIT_REPOSITORY https://github.com/xiph/opus.git
+    GIT_TAG v1.5.2
+    GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(opus)
+set_target_properties(ogg opus PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# opusfile v0.12 is an Autotools release; build its decoder sources without the HTTP client.
+FetchContent_Declare(opusfile
+    GIT_REPOSITORY https://github.com/xiph/opusfile.git
+    GIT_TAG v0.12
+    GIT_SHALLOW TRUE)
+FetchContent_GetProperties(opusfile)
+if(NOT opusfile_POPULATED)
+    FetchContent_Populate(opusfile)
+endif()
+add_library(cr_opusfile STATIC
+    ${opusfile_SOURCE_DIR}/src/info.c
+    ${opusfile_SOURCE_DIR}/src/internal.c
+    ${opusfile_SOURCE_DIR}/src/opusfile.c
+    ${opusfile_SOURCE_DIR}/src/stream.c
+    ${opusfile_SOURCE_DIR}/src/internal.h
+)
+add_library(OpusFile::opusfile ALIAS cr_opusfile)
+target_include_directories(cr_opusfile
+    PUBLIC ${opusfile_SOURCE_DIR}/include
+    PRIVATE ${opusfile_SOURCE_DIR}/src)
+target_link_libraries(cr_opusfile PUBLIC Ogg::ogg Opus::opus)
+set_target_properties(cr_opusfile PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(crcore PUBLIC OpusFile::opusfile)
+if(_CR_RESTORE_BUILD_SHARED_LIBS)
+    set(BUILD_SHARED_LIBS ${_CR_SAVED_BUILD_SHARED_LIBS})
+else()
+    unset(BUILD_SHARED_LIBS)
+endif()
+unset(_CR_RESTORE_BUILD_SHARED_LIBS)
+unset(_CR_SAVED_BUILD_SHARED_LIBS)
 
 # The Vita's voices and music (.at9): LibAtrac9's C decoder, always built from third_party/libatrac9
 # (MIT, see its README)
@@ -223,6 +289,14 @@ set(THIRD_PARTY_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 # stb_vorbis (public domain, vendored): the Android release's music (Ogg Vorbis)
 target_sources(crcore PRIVATE ${THIRD_PARTY_DIR}/stb/stb_vorbis.c)
 target_include_directories(crcore SYSTEM PRIVATE ${THIRD_PARTY_DIR})
+enable_language(C)
+set(CR_EXTERNAL_AUDIO_SOURCES
+    src/audio/dr_flac_impl.c src/audio/dr_mp3_impl.c src/audio/minimp4_impl.c)
+if(MSVC)
+    set_source_files_properties(${CR_EXTERNAL_AUDIO_SOURCES} PROPERTIES COMPILE_OPTIONS /w)
+else()
+    set_source_files_properties(${CR_EXTERNAL_AUDIO_SOURCES} PROPERTIES COMPILE_OPTIONS -w)
+endif()
 set_source_files_properties(${THIRD_PARTY_DIR}/stb/stb_vorbis.c PROPERTIES COMPILE_OPTIONS "$<IF:$<C_COMPILER_ID:MSVC>,/w,-w>")
 # cgltf 1.13 (MIT), stb_image 2.30 and stb_image_write 1.16 (public domain / MIT), vendored: the
 # model bridge's glTF reading, its pictures' decoding and the exports' PNGs (assets/gltf_model.cpp)
@@ -519,6 +593,9 @@ if(NOT ANDROID AND NOT IOS)
     target_include_directories(lifecycle-clock-tests PRIVATE src)
     target_link_libraries(lifecycle-clock-tests PRIVATE SDL3::SDL3 Threads::Threads)
     add_test(NAME lifecycle-clock COMMAND lifecycle-clock-tests)
+    add_executable(external-music-pcm-tests tools/external_music_pcm_test.cpp)
+    target_link_libraries(external-music-pcm-tests PRIVATE crcore)
+    add_test(NAME external-music-pcm COMMAND external-music-pcm-tests)
     add_executable(audio-lifecycle-tests tools/audio_lifecycle_test.cpp)
     target_link_libraries(audio-lifecycle-tests PRIVATE crcore SDL3::SDL3 Threads::Threads)
     add_test(NAME audio-lifecycle COMMAND audio-lifecycle-tests)

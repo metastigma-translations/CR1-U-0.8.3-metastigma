@@ -136,6 +136,8 @@ option back.
 
 **Sound** - Master Volume, BGM, Sound Effects and Voice (a voice line plays at the new level), and a Sound Test.
 
+Optional replacement tracks go in `music/` beside the program, named for their original track (`bgm01`, `bgm02`, ...). FLAC, WAV, AIFF, M4A, MP3, OGG Vorbis and Ogg Opus are supported; the replacement uses the game's loop point and is tried before the Vita, Android and built-in copies. The exact track names, formats and fallback rules are in [`packaging/folders/music/README.txt`](packaging/folders/music/README.txt).
+
 **Display**
 
 | Setting | Choices |
@@ -343,6 +345,7 @@ downloads already have these folders, each with a `README.txt`):
 ├── translation/  optional: a fan translation, or the archive it comes in
 ├── fsr4/         optional: AMD FSR 4's files
 ├── font/         optional: your own fonts
+├── music/        optional: external BGM replacements (README.txt lists names and formats)
 ├── textures/     optional: export/ and hd/ for HD textures
 ├── models/       optional: export/ and hd/ for HD models
 └── user/         your settings, saves and log
@@ -450,7 +453,8 @@ CR1:U stands on a lot of other people's work.
 - **AMD FidelityFX / FSR SDK** 2.4.0 - FSR 3.1's GPU passes and FSR 4's API headers; **ffx-vk-linux** - AMD's FSR 4 DLLs
   on Linux.
 - **stb** (stb_truetype, stb_vorbis, stb_image, stb_image_write) by Sean Barrett - fonts, the Android release's Ogg
-  Vorbis music, the HD models' pictures; **cgltf** by Johannes Kuhlmann - the HD models.
+  Vorbis music, the HD models' pictures; **cgltf** by Johannes Kuhlmann - the HD models. **dr_flac**, **dr_mp3** and
+  **minimp4** provide external FLAC, MP3 and M4A support; **libogg**, **libopus** and **opusfile** provide Ogg Opus.
 - **SDL** 3.5.0 (commit 59ccf612, built from source on every platform), **zlib**, **libarchive** - the window, input and
   sound; Android's and Windows' compression; the setup's archives.
 - **Vulkan loader** and **MoltenVK** (Khronos) - Vulkan on macOS, and MoltenVK on iOS.

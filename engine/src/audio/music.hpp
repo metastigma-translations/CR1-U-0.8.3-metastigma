@@ -5,9 +5,10 @@
 // 144 kb/s: the same tracks but bgm31, looping sample-exactly between its 'smpl' points - the
 // files run on past the loop's end into an ending). With an Android source (setAndroidSource),
 // its j001mNN.mca instead - Ogg Vorbis after a 1 KB header, 44.1 kHz, ~96 kb/s, looping
-// sample-exactly at the Android build's own point (its SLBgmPlay's ov_pcm_seek). The order: the
-// Vita, Android, the data. Without a decoder everything is a silent no-op. See docs/FORMATS.md
-// ("Music"), docs/ANDROID.md.
+// sample-exactly at the Android build's own point (its SLBgmPlay's ov_pcm_seek). Optional
+// replacements in music/bgmNN.{flac,wav,aiff,m4a,mp3,ogg,opus} take priority; CR1's loop points
+// are scaled to the replacement rate. The order: external, Vita, Android, then the data.
+ // See docs/FORMATS.md ("Music"), docs/ANDROID.md.
 
 #include <cstdint>
 #include <functional>

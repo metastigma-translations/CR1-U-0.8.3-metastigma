@@ -56,6 +56,7 @@ graphics option back to the original's look. For playing the game, see the [READ
   Game > Language**).
 - Your own fonts (`font/`).
 - A master volume and a sound test beside the original's BGM, Sound Effects and Voice levels (**Options > Sound**).
+- Optional external BGM replacements in `music/`: FLAC, WAV, AIFF, M4A, MP3, OGG Vorbis and Ogg Opus. A replacement takes priority over Vita, Android and built-in music; the original CR1 loop point is reused.
 
 ## Command line
 
