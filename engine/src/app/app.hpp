@@ -2114,7 +2114,7 @@ int firstTarget(const cr::BattleTurn& t); // que +0x8e
 std::vector<int> turnTargets(const cr::BattleTurn& t);
 void hitCamera(App& app, const cr::BattleTurn& t, int target, bool bounce);
 bool attackSpot(const App& app, int user, int k, int target, cr::Vec3& out);
-int attackSlot(const App& app, const cr::BattleTurn& t, int k, int model, int cls);
+int attackSlot(const App& app, const cr::BattleTurn& t, int k, int model, int cls, bool* inPlace = nullptr);
 void battleVictory(App& app);
 LoadedModel* effectModel(App& app, int id);
 cr::Vec3 actorPoint(App& app, const App::Battle::Actor& a, int user);
