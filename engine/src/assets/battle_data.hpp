@@ -65,6 +65,9 @@ inline bool battleHoldFinishedOneShotForIdle(int outgoingNextSlot, int idleSlot,
     return outgoingNextSlot == idleSlot && outgoingDuration > 0.0f &&
            outgoingTime >= std::max(outgoingDuration, 1.0f);
 }
+
+// Native DF4 >= 0x2710: selected in-place attack slot 9 advances to its target without a blend.
+inline bool battleDirectNext(int slot, bool inPlace) { return slot == 9 && inPlace; }
 constexpr int kBattleAnimSlots = 16; // 13 for most models, up to 15 for the bosses
 
 // A battle camera (sys.evt section 15, 32 bytes; btlcamera_set): eye and target in stage units
