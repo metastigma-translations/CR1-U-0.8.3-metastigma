@@ -293,6 +293,24 @@ int main() {
         repeatedSameAction.change(1, 4.0f, true, actions); // a hard cut still clears it
         bad += repeatedSameAction.from != -1 || !near(repeatedSameAction.since, cr::MotionBlend::kFrames);
 
+        // Native DF4 >= 0x2710 is restricted to the in-place slot-9 continuation.
+        bad += !cr::battleDirectNext(9, true);
+        bad += cr::battleDirectNext(8, true) || cr::battleDirectNext(9, false);
+        std::vector<cr::Action> directActions(2);
+        directActions[0].duration = 35.0f;
+        directActions[1].duration = 24.0f;
+        cr::MotionBlend directNext;
+        directNext.lastAction = 0;
+        directNext.lastTime = 35.0f;
+        directNext.change(1, 35.0f, cr::battleDirectNext(9, true), directActions);
+        bad += directNext.from != -1 || directNext.under(directActions) != nullptr ||
+               directNext.lastAction != 1 || directNext.changed ||
+               !near(directNext.since, cr::MotionBlend::kFrames);
+        // The next explicit action change must still know the directly-installed idle action.
+        directNext.change(0, 0.0f, false, directActions);
+        bad += directNext.from != 1 || directNext.under(directActions) != &directActions[1] ||
+               !near(directNext.weight(), 0.5f);
+
         bad += !cr::battleHoldFinishedOneShotForIdle(0, 0, 18.0f, 18.0f);
         bad += cr::battleHoldFinishedOneShotForIdle(0, 0, 17.0f, 18.0f);
         bad += cr::battleHoldFinishedOneShotForIdle(3, 0, 18.0f, 18.0f);
