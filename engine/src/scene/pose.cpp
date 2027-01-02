@@ -209,8 +209,7 @@ void computeLocalPoses(const Skeleton& skel, const Action* action, float time, s
 
 // __mceActionSegment_calcBlendTransform: per node, from the actions that have its segment - the keyed
 // translations and scales summed by weight (a scale left unkeyed counts as 1, once any action keys one),
-// the rotations as weighted sums of their axes made orthonormal again (FUN_00089d3c);
-// whatever no action keys stays at rest
+// rotations accumulated in action order with shortest-arc quaternion Slerp; unkeyed nodes stay at rest.
 void computeBlendedLocalPoses(const Skeleton& skel, const Action* from, float fromTime, const Action* to, float toTime,
                               float toWeight, std::vector<NodePose>& out, float fromLoopStart, float fromLoopEnd,
                               float toLoopStart, float toLoopEnd) {
