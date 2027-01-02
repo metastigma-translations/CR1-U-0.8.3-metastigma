@@ -31,6 +31,13 @@ cr::Action action(float tx, float turn, size_t segments = 1) {
 
 float zTurn(const cr::NodePose& p) { return std::atan2(p.cols[0][1], p.cols[0][0]) / 6.28318530718f; }
 
+float rotationDistanceDegrees(const cr::NodePose& a, const cr::NodePose& b) {
+    float trace = 0.0f;
+    for (int c = 0; c < 3; ++c)
+        for (int r = 0; r < 3; ++r) trace += a.cols[c][r] * b.cols[c][r];
+    return std::acos(std::clamp((trace - 1.0f) * 0.5f, -1.0f, 1.0f)) * 57.2957795131f;
+}
+
 // One node with a constant Euler XYZ rotation (turns), keyed at frames 0 and 10.
 cr::Action rotationAction(float x, float y, float z) {
     cr::Action a;
@@ -175,6 +182,31 @@ int main() {
     }
 
 
+    // Omega's weapon regression: J010 action 9, node 52, frames 4 -> 5 use
+    // equivalent Euler branches. Quaternion interpolation must follow the ~7-degree turn,
+    // not the old near-180-degree component-wise detour.
+    {
+        cr::Action j010Action;
+        j010Action.duration = 35.0f;
+        j010Action.segments.resize(1);
+        cr::Track r;
+        r.type = 5, r.comps = 3;
+        cr::Key frame4, frame5;
+        frame4.time = 4.0f, frame4.mode = 1, frame4.n = 1;
+        frame4.v[0] = 0.0f, frame4.v[1] = 0.0f, frame4.v[2] = -0.0505434126f;
+        frame5.time = 5.0f, frame5.mode = 1, frame5.n = 1;
+        frame5.v[0] = -0.5f, frame5.v[1] = 0.5f, frame5.v[2] = 0.4298067093f;
+        r.keys = {frame4, frame5};
+        j010Action.segments[0].push_back(r);
+        std::vector<cr::NodePose> start, middle, end;
+        cr::computeLocalPoses(sk, &j010Action, 4.0f, start);
+        cr::computeLocalPoses(sk, &j010Action, 4.5f, middle);
+        cr::computeLocalPoses(sk, &j010Action, 5.0f, end);
+        bad += rotationDistanceDegrees(start[0], end[0]) > 8.0f;
+        bad += rotationDistanceDegrees(start[0], middle[0]) > 4.0f ||
+               rotationDistanceDegrees(middle[0], end[0]) > 4.0f;
+    }
+
     // Different axes must blend as a spherical quaternion arc, not as averaged basis columns.
     {
         cr::Skeleton blendSkel;
@@ -315,6 +347,33 @@ int main() {
         bad += cr::battleHoldFinishedOneShotForIdle(0, 0, 17.0f, 18.0f);
         bad += cr::battleHoldFinishedOneShotForIdle(3, 0, 18.0f, 18.0f);
         bad += cr::battleHoldFinishedOneShotForIdle(0, 0, 18.0f, 0.0f);
+
+        // If the attack clip ends before the battle counter releases the backward return,
+        // keep its terminal pose instead of inserting the idle slot.
+        bad += !cr::battleHoldAttackForDelayedReturn(3, 3, true, 24, 23);
+        bad += cr::battleHoldAttackForDelayedReturn(3, 3, false, 24, 23);
+        bad += cr::battleHoldAttackForDelayedReturn(3, 3, true, 23, 23);
+        bad += cr::battleHoldAttackForDelayedReturn(0, 3, true, 24, 23);
+
+        // Model the existing -3 continuation: wait on the final attack frame, then blend
+        // into the return from that same terminal frame (never from attack frame zero).
+        std::vector<cr::Action> delayedActions(2);
+        delayedActions[0].duration = 35.0f;
+        delayedActions[1].duration = 24.0f;
+        const int delayedThen = cr::battleHoldAttackForDelayedReturn(3, 3, true, 24, 20) ? -3 : 3;
+        bad += delayedThen != -3;
+        float delayedTime = 34.0f;
+        for (int tick = 0; tick < 4; ++tick)
+            if (delayedThen == -3) delayedTime = std::min(delayedTime + 1.0f, 34.0f);
+        bad += !near(delayedTime, 34.0f);
+        cr::MotionBlend delayedReturn;
+        delayedReturn.lastAction = 0;
+        delayedReturn.change(1, delayedTime, false, delayedActions);
+        delayedReturn.holdFromAtEnd(delayedActions);
+        bad += !near(delayedReturn.fromTime, 34.0f) || !delayedReturn.holdFromEnd;
+        float delayedReturnTime = 0.0f;
+        bad += !delayedReturn.step(1, delayedReturnTime, 1.0f, delayedActions) ||
+               !near(delayedReturn.fromTime, 34.0f);
     }
 
     std::printf("pose blend: weighted sum, slerp, 2-frame change, changes in the frame, cuts, sub-frame steps, loop boundary, a turn keyed "
