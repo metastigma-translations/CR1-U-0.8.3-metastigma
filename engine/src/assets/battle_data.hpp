@@ -66,6 +66,13 @@ inline bool battleHoldFinishedOneShotForIdle(int outgoingNextSlot, int idleSlot,
            outgoingTime >= std::max(outgoingDuration, 1.0f);
 }
 
+// When the attack clip ends before its battle counter releases the return, keep the one-shot
+// on its terminal frame (-3: play once, then hold) instead of inserting an idle motion.
+inline bool battleHoldAttackForDelayedReturn(int outgoingNextSlot, int returnSlot, bool turnOn,
+                                             int attackBackAt, int turnFrame) {
+    return outgoingNextSlot == returnSlot && turnOn && attackBackAt > turnFrame;
+}
+
 // Native DF4 >= 0x2710: selected in-place attack slot 9 advances to its target without a blend.
 inline bool battleDirectNext(int slot, bool inPlace) { return slot == 9 && inPlace; }
 constexpr int kBattleAnimSlots = 16; // 13 for most models, up to 15 for the bosses
