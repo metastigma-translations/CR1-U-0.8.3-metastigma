@@ -256,8 +256,9 @@ void computeBlendedLocalPoses(const Skeleton& skel, const Action* from, float fr
             }
             ++k;
         }
-        // Translation and scale keep CR1's weighted-sum behavior. For rotation, an action
-        // that participates but has no rotation track contributes the node's rest orientation.
+        // Translation and scale keep CR1's weighted-sum behavior. Rotation follows Omega's
+        // action-order accumulator: the first keyed rotation initializes it; each later one is slerped in.
+        // An action with a segment but no rotation channel leaves that accumulator unchanged.
         if (anyT) {
             for (int a = 0; a < 2; ++a)
                 if (used[a] && !moved[a])
