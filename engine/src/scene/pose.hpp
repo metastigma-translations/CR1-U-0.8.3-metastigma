@@ -33,6 +33,8 @@ struct MotionBlend {
     float length = kFrames; // the change's frames (a script's Anim2 names its own)
     float holdTime = 0;     // the frame the new action holds through the change (Anim2's start frame)
     bool changed = false;   // the current action came in through a change (and lags it)
+    bool holdFromEnd = false; // keep a one-shot's terminal outgoing pose during a return blend
+    float fromLoopStart = -1.0f, fromLoopEnd = -1.0f; // outgoing action's effective loop range
     // Once per update, before `time` advances by `frames`: notes a change of `action` (its time reset to
     // 0), runs the old motion on, holds `time` at 0 through the change. True while held (don't advance).
     bool step(int action, float& time, float frames, const std::vector<Action>& actions);
@@ -45,17 +47,33 @@ struct MotionBlend {
                            action < int(actions.size());
         from = blend ? lastAction : -1, fromTime = lastTime, changed = blend;
         length = blend ? frames : kFrames, holdTime = blend ? start : 0, since = blend ? 0 : length;
-        lastAction = action, lastTime = start;
+        lastAction = action, lastTime = start, holdFromEnd = false;
+        fromLoopStart = fromLoopEnd = -1.0f;
     }
     // A change made now, taking effect in this frame (mdl_set_act_motion* as this frame's mdl_actctl_prc
     // runs it, 2.2.0 9859-9975): this frame the old action at `oldTime` - its next frame - under the new
     // at 0, half and half; the next the new alone at 0; then it runs. `cut` (_mdl_set_act /
     // _mdl_set_act_nextanm2: the action bound with no controllers) shows the new at 0 at once
-    void change(int action, float oldTime, bool cut, const std::vector<Action>& actions) {
-        const bool blend = !cut && lastAction >= 0 && lastAction < int(actions.size()) && action >= 0 && action < int(actions.size());
+    void change(int action, float oldTime, bool cut, const std::vector<Action>& actions,
+                float outgoingLoopStart = -1.0f, float outgoingLoopEnd = -1.0f) {
+        // Match Omega's begin(): a slot alias that resolves to the same action must not
+        // discard an already-running under-motion or its sub-frame blend progress.
+        if (!cut && action == lastAction) return;
+        const bool blend = !cut && action != lastAction && lastAction >= 0 &&
+                           lastAction < int(actions.size()) && action >= 0 && action < int(actions.size());
         from = blend ? lastAction : -1, fromTime = oldTime, changed = blend;
-        length = kFrames, holdTime = 0, since = blend ? 0 : kFrames;
+        length = kFrames, holdTime = 0, since = blend ? 0 : kFrames, holdFromEnd = false;
+        fromLoopStart = blend ? outgoingLoopStart : -1.0f;
+        fromLoopEnd = blend ? outgoingLoopEnd : -1.0f;
         lastAction = action, lastTime = 0;
+    }
+    // Hold the outgoing one-shot on its final authored frame while a return slot blends in.
+    void holdFromAtEnd(const std::vector<Action>& actions) {
+        if (from < 0 || from >= int(actions.size())) return;
+        const float d = actions[size_t(from)].duration;
+        if (d > 0) fromTime = std::min(fromTime, std::max(d - 1.0f, 0.0f));
+        holdFromEnd = true;
+        fromLoopStart = fromLoopEnd = -1.0f;
     }
     // The old action to blend under the current one now (the change's frames but the last), else null
     const Action* under(const std::vector<Action>& actions) const {
@@ -69,6 +87,9 @@ struct MotionBlend {
     float lag() const { return !changed ? 0 : std::max(0.0f, std::min(since, length - 1)); }
     void reset() { *this = MotionBlend(); }
 };
+
+// Interpolate adjacent samples of a looping animation across its loop boundary.
+float interpolateLoopedTime(float from, float to, float alpha, float loopStart, float loopEnd);
 
 // Local poses / world matrices for `from` at `fromTime` and `to` at `toTime` blended with `to` weighted
 // `toWeight` (__mceActionSegment_calcBlendTransform)

@@ -82,20 +82,24 @@ int battleMaxFrame(App& app, int fighter, int slot) {
 }
 
 // Plays action slot `slot` from its start; `then` >= 0 follows it once it ends (else it loops).
+void actorLoopRange(App& app, const App::Battle::Actor& a, float& start, float& end);
+
 // mdl_set_act_motion / _nextanm / _loop (2.2.0 10270-10345, 9805-9853): the slot already playing (the
 // model's +0x564 against the slot asked for) goes on as it is - _loop's only clears its follower -;
 // another blends in over 2 frames from this frame (MotionBlend::change: the old at its next frame
 // under the new at 0, then the new alone at 0). `cut`: _mdl_set_act / _mdl_set_act_nextanm2 (9033-9058,
 // 9704-9732) - bound with no controllers, the new at 0 at once, started over even when playing
-void playSlot(App& app, App::Battle::Actor& a, int slot, int then, bool cut) {
+void playSlot(App& app, App::Battle::Actor& a, int slot, int then, bool cut, bool directNext) {
     const LoadedModel& lm = app.battle.models[a.model];
     if (!cut && a.action >= 0 && a.slot == slot) {
         if (then == -1) a.then = -1;
+        a.thenDirect = directNext;
         return;
     }
-    const int oldAction = a.action;
-    const float oldEnd = oldAction >= 0 && oldAction < int(lm.actions.size()) ? lm.actions[size_t(oldAction)].duration - 1 : 0;
-    const float oldTime = std::clamp(a.time, 0.0f, std::max(oldEnd, 0.0f)); // (its frame as this frame would show it)
+    const int outgoingAction = a.action, outgoingNextSlot = a.then;
+    const float outgoingTime = a.time;
+    float outgoingLoopStart = -1.0f, outgoingLoopEnd = -1.0f;
+    actorLoopRange(app, a, outgoingLoopStart, outgoingLoopEnd);
     slot = realSlot(lm, slot);
     a.slot = slot;
     a.action = battleAction(lm, slot);
@@ -105,9 +109,23 @@ void playSlot(App& app, App::Battle::Actor& a, int slot, int then, bool cut) {
     }
     a.time = 0;
     a.then = then;
+    a.thenDirect = directNext;
     a.castRest = false;
     a.loopFrom = a.loopTo = -1;
-    a.blend.change(a.action, oldTime, cut, lm.actions);
+    const bool actionChanged = a.action != a.blend.lastAction;
+    a.blend.change(a.action, outgoingTime, cut, lm.actions, outgoingLoopStart, outgoingLoopEnd);
+    const float outgoingDuration = outgoingAction >= 0 && outgoingAction < int(lm.actions.size())
+                                       ? lm.actions[size_t(outgoingAction)].duration : 0.0f;
+    // Omega starts the return-only terminal hold only when the slot resolves to a new action.
+    // A repeated/aliased slot must leave an existing under-motion and its loop/hold state intact.
+    if (actionChanged && (a.slot == btlui::kSlotReturn ||
+        cr::battleHoldFinishedOneShotForIdle(outgoingNextSlot, btlui::kSlotIdle, outgoingTime, outgoingDuration)))
+        a.blend.holdFromAtEnd(lm.actions);
+}
+
+// A native direct-next continuation clears the outgoing controller pair instead of blending it.
+void playSlotDirect(App& app, App::Battle::Actor& a, int slot, int then) {
+    playSlot(app, a, slot, then, true, false);
 }
 
 // _mdl_set_act_nextanm(model, 0) (2.2.0 9079-9091): the slot playing keeps on, its loop cleared, and
@@ -115,6 +133,7 @@ void playSlot(App& app, App::Battle::Actor& a, int slot, int then, bool cut) {
 void endIntoIdle(App::Battle::Actor& a) {
     if (a.action >= 0 && a.slot == btlui::kSlotIdle) return;
     a.then = btlui::kSlotIdle;
+    a.thenDirect = false;
     a.loopFrom = a.loopTo = -1;
 }
 
@@ -1709,10 +1728,10 @@ void stagedHit(App& app) {
     case 432:
         for (int k : turnTargets(b.turn)) spawnEffect(app, 0x5c, k);
         app.sound.play(0x7e);
-        if (u) u->then = btlui::kSlotIdle; // mdl_set_act_nextanm: the loop plays out, then stands
+        if (u) u->then = btlui::kSlotIdle, u->thenDirect = false; // mdl_set_act_nextanm: the loop plays out, then stands
         break;
     case 435:
-        if (u) u->then = btlui::kSlotIdle;
+        if (u) u->then = btlui::kSlotIdle, u->thenDirect = false;
         break;
     case 436: startQuake(app, 10, 100, 0, 10, false); break;
     default: break;
@@ -1971,17 +1990,33 @@ void victory(App& app) {
 
 } // namespace btlvoice
 
-// _btlact_attack_init (2.2.0 0x15548; 10669-10760, ARM 0x15964..0x15b48; 10833-10960): an attack's
-// swing slot. A user over size 3 (its def +0x1a) swings 9 where it stands (state 0x76c); a member of
-// model 7 (+0xa6) or with a class-10 action (+0x17), or an enemy of model 0x28..0x2a / 0x57 / 0x58,
-// 10; model 6 in pair mode (+0xae8) or 0x55 / 0x56 in an enemy pair (+0xaec) 0xd; anyone else 8 -
-// a monster's class-10 action and 302 / 303's class 9 aren't read. The pair's second (unit 1 / 3)
-// swings 8 at its own spot, or with model 7 / 0x57 / 0x58 the joint 0xd beside the first's.
-int attackSlot(const App& app, const cr::BattleTurn& t, int k, int model, int cls) {
+// _btlact_attack_init: a model with a loaded, full-length slot-9 action uses it in place; otherwise
+// the class/model-specific slot-10 shot, pair joint slot 0xd, or normal slot 8 is selected. Slot 9 is
+// eligible by the model's actual action table, not by monster size. The pair's second actor keeps its
+// model-specific slot-8 / joint-slot-0xd rule.
+int attackSlot(const App& app, const cr::BattleTurn& t, int k, int model, int cls, bool* inPlace) {
     const App::Battle& b = app.battle;
     const int user = t.actors[0];
+    if (inPlace) *inPlace = false;
     if (k == 1) return (user < 2 ? model == 7 : model == 0x57 || model == 0x58) ? 0xd : 8;
-    if (user >= 2 && monsterSize(app, user) > 3) return 9;
+
+    // Omega's native slot-9 test is based on the model's actual loaded action, not monster size.
+    // battleAction() takes the zero-based slot index: slot 9 resolves built-in action 10.
+    const App::Battle::Actor* actor = nullptr;
+    for (const App::Battle::Actor& candidate : b.actors)
+        if (candidate.fighter == t.actors[k]) { actor = &candidate; break; }
+    if (actor) {
+        const auto modelIt = b.models.find(actor->model);
+        if (modelIt != b.models.end()) {
+            const LoadedModel& lm = modelIt->second;
+            const int action9 = battleAction(lm, 9);
+            if (action9 >= 0 && lm.actions[size_t(action9)].duration - 1.0f > 3.0f) {
+                if (inPlace) *inPlace = true;
+                return 9;
+            }
+        }
+    }
+
     if (user < 2 ? model == 7 || cls == 10 : (model >= 0x28 && model <= 0x2a) || model == 0x57 || model == 0x58) return 10;
     if ((model == 6 && b.rules.pair) || ((model == 0x55 || model == 0x56) && b.rules.enemyPair)) return 0xd;
     return 8;
@@ -1989,7 +2024,7 @@ int attackSlot(const App& app, const cr::BattleTurn& t, int k, int model, int cl
 
 // _btlact_attack_init's counts (2.2.0 0x15548) for _btlact_attack (0x164a8), which ends the attack by them, not by
 // its clips: que +8 and the state it counts in -
-//  - 0x76c, a monster over size 3 swinging 9 where it stands (10669-10687): slot 9's max frame
+//  - 0x76c, an in-place slot-9 action (native model-table selection): slot 9's max frame
 //    (_btlanm_get_max_frm), then 0x406 counts 10 (11515-11519) and 1999 10;
 //  - 0x6a4, slot 10's shot (10703-10708 / 10944-10950): slot 10's hit frame (FUN_00041bd8) - 2, SE 0x51 at count 13
 //    (11291-11296), then 0x6ae (11298-11310): SE 0x52 and effect 0x16 on the user, slot 10's max frame - the count
@@ -2059,11 +2094,16 @@ void stepAttackShot(App& app) {
 void startAttackReturn(App& app, App::Battle::Actor& a) {
     playSlot(app, a, btlui::kSlotReturn, btlui::kSlotIdle);
     const cr::BattleAnim ra = app.battleData.anim(a.modelId, btlui::kSlotReturn);
-    a.from = a.pos;
-    a.to = a.home;
-    a.moveFrom = ra.moveEnd > ra.moveStart ? ra.moveStart : 0;
-    a.moveTo = ra.moveEnd > ra.moveStart ? ra.moveEnd : std::max(1, int(actorDuration(app, a)));
-    if (a.approached) turnOver(a, a.approachYaw, float(std::max(1, ra.moveEnd > ra.moveStart ? int(ra.moveEnd) : a.moveTo)));
+    // Return movement is authored per model. Without an explicit window, keep the actor in place:
+    // extending the move over the whole clip creates a one-frame pop for models with no return path.
+    if (ra.moveEnd > ra.moveStart) {
+        a.from = a.pos;
+        a.to = a.home;
+        a.moveFrom = ra.moveStart;
+        a.moveTo = ra.moveEnd;
+    } else
+        a.moveFrom = a.moveTo = 0;
+    if (a.approached) turnOver(a, a.approachYaw, float(ra.moveEnd > ra.moveStart ? ra.moveEnd - ra.moveStart : 1));
     a.turnHome = false;
 }
 
@@ -2149,20 +2189,19 @@ void startTurn(App& app) {
         if (it != app.game.items.end() && --it->second <= 0) app.game.items.erase(it);
     }
     const int target = !t.barriers.empty() ? t.barriers[0] : firstTarget(t); // (reflected: at the barrier)
-    // (a monster over size 3 swings where it stands, unturned: _btlact_attack_init's 0x76c branch)
-    const bool inPlace = t.kind == cr::kCmdAttack && t.actors[0] >= 2 && monsterSize(app, t.actors[0]) > 3;
     // (only _btlact_attack_init moves anyone - btlmove_setpos: gene_init / item_init cast where they stand, Steal Item too)
-    const bool melee = t.kind == cr::kCmdAttack && a && a->motion == 1 && target >= 0 && (target < 2) != (t.actors[0] < 2) && !inPlace;
+    const bool melee = t.kind == cr::kCmdAttack && a && a->motion == 1 && target >= 0 && (target < 2) != (t.actors[0] < 2);
     for (int k = 0; k < 2; ++k) {
         App::Battle::Actor* u = t.actors[k] >= 0 ? battleActor(app, t.actors[k]) : nullptr;
         if (!u) continue;
+        bool inPlace = false;
         int slot = a && a->cls >= 8 && a->cls < cr::kBattleAnimSlots ? a->cls : 8;
-        if (t.kind == cr::kCmdAttack) slot = attackSlot(app, t, k, u->modelId, a ? a->cls : -1);
+        if (t.kind == cr::kCmdAttack) slot = attackSlot(app, t, k, u->modelId, a ? a->cls : -1, &inPlace);
         // (the joint 0xd's second stays at home, turned to the target: mdl_ang_y(it, target), no setpos)
         const bool joint = t.kind == cr::kCmdAttack && k == 1 && slot == 0xd;
         // (slot 10's shot is fired from home, turned to the target: _btlact_attack_init's 0x6a4 / 0x708 set no move)
-        const bool moves = melee && !joint && !(t.kind == cr::kCmdAttack && slot == 10);
-        if (target >= 0 && t.kind == cr::kCmdAttack && !moves && !inPlace) faceFighter(app, *u, target); // (gene_init / item_init turn no one)
+        const bool moves = melee && !inPlace && !joint && !(t.kind == cr::kCmdAttack && slot == 10);
+        if (target >= 0 && t.kind == cr::kCmdAttack) faceFighter(app, *u, target); // (gene_init / item_init turn no one)
         u->turnHome = false, u->approached = false;
         if ((t.kind == cr::kCmdGene || t.kind == cr::kCmdItem) && !melee) {
             // _btlact_gene_init / _btlact_item_init (0x3ef28 / 0x4033c): _mdl_set_act_motion_loop(slot, 2,
@@ -2174,7 +2213,8 @@ void startTurn(App& app) {
         } else
             // (_btlact_attack_init 10725: m210a..c's slot-10 shot is _mdl_set_act_nextanm2(model, 10, 0) - a cut)
             playSlot(app, *u, slot, moves ? btlui::kSlotReturn : btlui::kSlotIdle,
-                     t.kind == cr::kCmdAttack && slot == 10 && u->modelId >= 0x28 && u->modelId <= 0x2a);
+                     t.kind == cr::kCmdAttack && slot == 10 && u->modelId >= 0x28 && u->modelId <= 0x2a,
+                     t.kind == cr::kCmdAttack && cr::battleDirectNext(slot, inPlace));
         const cr::BattleAnim an = app.battleData.anim(u->modelId, slot);
         // (_btlact_gene_init / _btlact_item_init: the hit at the cast slot's loop start + 30 - the item's
         // slot 12, the gene's its class)
@@ -2251,9 +2291,11 @@ void showStrike(App& app) {
     App::Battle& b = app.battle;
     const int ue = b.turn.actors[0] >= 0 ? b.rules.f[size_t(b.turn.actors[0])].element : 0;
     for (const cr::BattleHit& h : b.turn.hits) {
-        if (h.own || h.target < 0) continue;
+        if (h.own || h.target < 0 || h.mp || h.type == cr::kHitQuiet) continue;
         if (App::Battle::Actor* a = battleActor(app, h.target); a && h.amount > 0 && a->slot != btlui::kSlotGuard)
-            playSlot(app, *a, btlui::kSlotHit, btlui::kSlotIdle, true);
+            // The early per-strike reaction uses the normal next-action blend. The final hit's
+            // showHits path owns the native hard cut; restarting it here makes paired strikes pop.
+            playSlot(app, *a, btlui::kSlotHit, btlui::kSlotIdle);
         if (h.type == cr::kHitGuard) continue;
         if (h.type == cr::kHitCritical) spawnEffect(app, effects::kCritical, h.target), app.sound.play(0x56);
         else if (ue > 0) spawnEffect(app, 0x25 + 3 * ue, h.target), app.sound.play(0x74 + uint32_t(ue));
@@ -3017,11 +3059,16 @@ void stepBattle(App& app) {
             if (a.time >= std::max(dur, 1.0f)) {
                 const int next = a.then;
                 const bool back = next == btlui::kSlotReturn;
-                if (back && b.turnOn && b.attackBackAt > b.turnFrame) { // (this frame's count is yet to come)
-                    // the swing's nextanm 0: it stands at its spot till _btlact_attack's count sends it back
-                    playSlot(app, a, btlui::kSlotIdle, -1);
+                const bool directNext = a.thenDirect;
+                if (cr::battleHoldAttackForDelayedReturn(next, btlui::kSlotReturn, b.turnOn,
+                                                              b.attackBackAt, b.turnFrame)) {
+                    // The swing has finished, but its battle counter has not released the return yet.
+                    // Hold the final attack frame; an intermediate idle motion makes the weapon twitch.
+                    a.then = -3; // stepBattle pins a one-shot at its last frame until the return is released.
+                    a.thenDirect = false;
                     a.moveFrom = a.moveTo = 0;
                 } else if (back) startAttackReturn(app, a); // (a melee gene's: back as its clip ends)
+                else if (directNext) playSlotDirect(app, a, next, -1);
                 else playSlot(app, a, next, -1);
                 // (the follower already playing - an idle's idle -: mdl_actctl_prc kept the last frame, and
                 // _loop only cleared the follower; it shows that frame once more, then starts over)
@@ -3263,7 +3310,7 @@ void stepBattle(App& app) {
                 const cr::Fighter& fw = b.rules.f[size_t(std::clamp(who, 0, 4))];
                 if (b.turn.kind == cr::kCmdGene && !fw.alive()) continue; // (the gene's _IsDead; the item's none)
                 if (autoguardPose(app, who)) continue; // (_btlact_autoguard: a guarding user back in its guard, 38489)
-                u->then = btlui::kSlotIdle, u->castRest = true;
+                u->then = btlui::kSlotIdle, u->thenDirect = false, u->castRest = true;
                 u->loopFrom = u->loopTo = -1;
             }
         if (b.hitsShown) {
@@ -3580,11 +3627,15 @@ void drawBattle(App& app, float dt) {
                         }
                     }
                     // (the two-frame cross-fade steps at 20 Hz too: its weight and the old motion's frame between)
-                    if (p0.blend.from >= 0 && p0.blend.from == p1.blend.from && p0.blend.lastAction == p1.blend.lastAction &&
-                        p0.blend.length == p1.blend.length && p1.blend.since > p0.blend.since && p1.blend.since - p0.blend.since <= 1.0f) {
+                    if (p0.blend.from >= 0 && p0.blend.from == p1.blend.from &&
+                        p0.blend.lastAction == p1.blend.lastAction && p0.blend.length == p1.blend.length &&
+                        p0.blend.fromLoopStart == p1.blend.fromLoopStart && p0.blend.fromLoopEnd == p1.blend.fromLoopEnd &&
+                        p0.blend.holdFromEnd == p1.blend.holdFromEnd && p1.blend.since > p0.blend.since &&
+                        p1.blend.since - p0.blend.since <= 1.0f) {
                         a.blend = p1.blend;
                         a.blend.since = p0.blend.since + (p1.blend.since - p0.blend.since) * bk;
-                        a.blend.fromTime = p0.blend.fromTime + (p1.blend.fromTime - p0.blend.fromTime) * bk;
+                        a.blend.fromTime = cr::interpolateLoopedTime(p0.blend.fromTime, p1.blend.fromTime, bk,
+                                                                      p1.blend.fromLoopStart, p1.blend.fromLoopEnd);
                     }
                 } else if (p1.action >= 0 && p1.blend.from == p0.action && p1.blend.lastAction == p1.action &&
                            p1.blend.since <= 1e-4f && p1.blend.length > 0) {
@@ -3592,7 +3643,15 @@ void drawBattle(App& app, float dt) {
                     a.blend = p1.blend;
                     a.blend.since = -1.0f + bk;
                     const float fromDelta = p1.blend.fromTime - p0.time;
-                    if (fromDelta >= 0.0f && fromDelta <= 1.0f) a.blend.fromTime = p0.time + fromDelta * bk;
+                    if (fromDelta >= 0.0f && fromDelta <= 1.0f)
+                        a.blend.fromTime = p0.time + fromDelta * bk;
+                    else if (fromDelta < 0.0f && p1.blend.fromLoopEnd > p1.blend.fromLoopStart) {
+                        const float wrapped = (p1.blend.fromLoopEnd - p0.time) +
+                                              (p1.blend.fromTime - p1.blend.fromLoopStart);
+                        if (wrapped >= 0.0f && wrapped <= 1.0f)
+                            a.blend.fromTime = cr::interpolateLoopedTime(p0.time, p1.blend.fromTime, bk,
+                                                                         p1.blend.fromLoopStart, p1.blend.fromLoopEnd);
+                    }
                 }
             }
         }

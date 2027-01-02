@@ -709,6 +709,7 @@ struct App {
     // and one pad can come as two (CRO-U #4: a Flydigi Vader 4 Pro listed twice as "Xbox 360 Controller", its
     // input on the second while the first was taken). The one pressed or moved last becomes `pad` (takePad)
     std::vector<SDL_Gamepad*> morePads;
+    bool gamepadCursorHidden = false;    // whether this app hid the OS cursor while a pad is connected
     // The self-test's own controllers (its virtual pads, by joystick id): while it runs, no other is opened or taken -
     // another program's virtual "Xbox 360 Controller" (a session driving an emulator, say) can't take a case over.
     // Empty: every pad
@@ -815,6 +816,7 @@ struct App {
             float scale = 1;               // the model's size (the pair's 1: btl_main's 0.5 at +0x540 is its yaw, half a turn)
             int fighter = -1;              // BattleRules::f index: 0, 1 the pair, 2..4 the enemies
             int then = -1;                 // the slot after this one ends (-1 loop, -2 hold the last frame)
+            bool thenDirect = false;        // native DF4 >= 0x2710: install the next slot without a blend
             cr::MotionBlend blend;         // mdl_set_act_motion_nextanm's 2-frame cross-fade into a new slot
             cr::Vec3 home, from, to;       // its place; a move (btlmove_setpos) from -> to
             float homeYaw = 0;
@@ -2113,7 +2115,7 @@ int firstTarget(const cr::BattleTurn& t); // que +0x8e
 std::vector<int> turnTargets(const cr::BattleTurn& t);
 void hitCamera(App& app, const cr::BattleTurn& t, int target, bool bounce);
 bool attackSpot(const App& app, int user, int k, int target, cr::Vec3& out);
-int attackSlot(const App& app, const cr::BattleTurn& t, int k, int model, int cls);
+int attackSlot(const App& app, const cr::BattleTurn& t, int k, int model, int cls, bool* inPlace = nullptr);
 void battleVictory(App& app);
 LoadedModel* effectModel(App& app, int id);
 cr::Vec3 actorPoint(App& app, const App::Battle::Actor& a, int user);
@@ -2170,7 +2172,7 @@ void victory(App& app);
 } // namespace btlvoice
 void startTurn(App& app);
 void showHits(App& app);
-void playSlot(App& app, App::Battle::Actor& a, int slot, int then = -1, bool cut = false);
+void playSlot(App& app, App::Battle::Actor& a, int slot, int then = -1, bool cut = false, bool directNext = false);
 void endIntoIdle(App::Battle::Actor& a);
 int hitLabel(int type);
 void placePopup(App::Battle& b, int slot, float& x, float& y, float wide);

@@ -56,6 +56,36 @@ void fromQuat(const float q[4], float cols[3][3]) {
         for (int k = 0; k < 3; ++k) cols[c][k] = r[k][c];
 }
 
+void slerp(const float a[4], const float in[4], float t, float out[4]) {
+    float b[4] = {in[0], in[1], in[2], in[3]};
+    float dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+    if (dot < 0) {
+        dot = -dot;
+        for (float& v : b) v = -v;
+    }
+    dot = std::clamp(dot, 0.0f, 1.0f);
+
+    float wa = 1 - t, wb = t;
+    if (dot < 0.9995f) {
+        const float theta = std::acos(dot);
+        const float sine = std::sin(theta);
+        wa = std::sin((1 - t) * theta) / sine;
+        wb = std::sin(t * theta) / sine;
+    }
+
+    float lengthSquared = 0;
+    for (int i = 0; i < 4; ++i) {
+        out[i] = wa * a[i] + wb * b[i];
+        lengthSquared += out[i] * out[i];
+    }
+    if (lengthSquared > 1e-12f) {
+        const float inverseLength = 1.0f / std::sqrt(lengthSquared);
+        for (int i = 0; i < 4; ++i) out[i] *= inverseLength;
+    } else {
+        std::memcpy(out, a, sizeof(float) * 4);
+    }
+}
+
 // A rotation track's turn at `time`, as three columns. Between two whole frames (drawn faster than the game's 20 a second)
 // the two frames' turns blended as turns - slerped the short way round -, not angle by angle: one turn is two Euler
 // triples ((x, y, z) and (x + 1/2, 1/2 - y, z + 1/2) turns for XYZ), and a keyed motion can go from one to the other
@@ -179,8 +209,7 @@ void computeLocalPoses(const Skeleton& skel, const Action* action, float time, s
 
 // __mceActionSegment_calcBlendTransform: per node, from the actions that have its segment - the keyed
 // translations and scales summed by weight (a scale left unkeyed counts as 1, once any action keys one),
-// the rotations as weighted sums of their axes made orthonormal again (FUN_00089d3c);
-// whatever no action keys stays at rest
+// rotations accumulated in action order with shortest-arc quaternion Slerp; unkeyed nodes stay at rest.
 void computeBlendedLocalPoses(const Skeleton& skel, const Action* from, float fromTime, const Action* to, float toTime,
                               float toWeight, std::vector<NodePose>& out, float fromLoopStart, float fromLoopEnd,
                               float toLoopStart, float toLoopEnd) {
@@ -195,10 +224,10 @@ void computeBlendedLocalPoses(const Skeleton& skel, const Action* from, float fr
         std::memcpy(p.cols, node.axes, sizeof p.cols);
         std::memcpy(p.t, node.translation, sizeof p.t);
         std::memcpy(p.s, node.scale, sizeof p.s);
-        float t[3] = {0, 0, 0}, s[3] = {0, 0, 0}, ax[2][3] = {{0, 0, 0}, {0, 0, 0}};
+        float t[3] = {0, 0, 0}, s[3] = {0, 0, 0}, q[4] = {1, 0, 0, 0};
         bool anyT = false, anyR = false, anyS = false, scaled[2] = {false, false}, used[2] = {false, false};
-        bool moved[2] = {false, false}, turned[2] = {false, false};
-        float own[2][2][3] = {}; // (each action's keyed X and Y axes: the fallback for a blend whose axes cancel)
+        bool moved[2] = {false, false};
+        int k = 0; // the actions taking part so far
         for (int a = 0; a < 2; ++a) {
             const Action* act = acts[a];
             if (!act || act->segments.empty() || (act->segments.size() > n && !emptyTail(skel, *act)) || i >= act->segments.size())
@@ -206,11 +235,12 @@ void computeBlendedLocalPoses(const Skeleton& skel, const Action* from, float fr
             used[a] = true;
             for (const Track& tr : act->segments[i]) {
                 if (tr.type >= 5 && tr.type <= 10) {
-                    float cols[3][3];
+                    float cols[3][3], qa[4];
                     if (!rotationAt(tr, times[a], loopStarts[a], loopEnds[a], cols)) continue;
-                    for (int r = 0; r < 2; ++r)
-                        for (int c = 0; c < 3; ++c) ax[r][c] += weights[a] * cols[r][c], own[a][r][c] = cols[r][c];
-                    anyR = turned[a] = true;
+                    toQuat(cols, qa);
+                    if (k == 0) std::memcpy(q, qa, sizeof q);
+                    else slerp(q, qa, weights[a], q);
+                    anyR = true;
                     continue;
                 }
                 float v[4];
@@ -223,51 +253,18 @@ void computeBlendedLocalPoses(const Skeleton& skel, const Action* from, float fr
                     anyS = scaled[a] = true;
                 }
             }
+            ++k;
         }
-        // (FUN_00089d3c 91239-91312: an action taking part that doesn't key the node's translation adds the rest's x its
-        // weight; rotations are the weighted sums of the X and Y axes - the rest's for an action not keying it - then
-        // X normalised, Z = X x Y normalised, Y = Z x X)
+        // Translation and scale keep CR1's weighted-sum behavior. Rotation follows Omega's
+        // action-order accumulator: the first keyed rotation initializes it; each later one is slerped in.
+        // An action with a segment but no rotation channel leaves that accumulator unchanged.
         if (anyT) {
             for (int a = 0; a < 2; ++a)
                 if (used[a] && !moved[a])
                     for (int c = 0; c < 3; ++c) t[c] += weights[a] * node.translation[c];
             std::memcpy(p.t, t, sizeof p.t);
         }
-        if (anyR) {
-            for (int a = 0; a < 2; ++a)
-                if (used[a] && !turned[a])
-                    for (int r = 0; r < 2; ++r)
-                        for (int c = 0; c < 3; ++c) ax[r][c] += weights[a] * node.axes[r][c];
-            float* x = ax[0];
-            float* y = ax[1];
-            if (x[0] == 0 && x[1] == 0 && x[2] == 0 && y[0] == 0 && y[1] == 0 && y[2] == 0) x[0] = y[1] = 1;
-            auto norm = [](float* v) {
-                const float l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-                if (l > 0) v[0] /= l, v[1] /= l, v[2] /= l;
-            };
-            auto cross = [](const float* a, const float* b, float* o) {
-                o[0] = a[1] * b[2] - a[2] * b[1], o[1] = a[2] * b[0] - a[0] * b[2], o[2] = a[0] * b[1] - a[1] * b[0];
-            };
-            float z[3], y2[3];
-            auto len = [](const float* v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); };
-            bool flat = len(x) < 1e-6f;
-            if (!flat) {
-                norm(x);
-                cross(x, y, z);
-                flat = len(z) < 1e-6f;
-            }
-            if (flat) { // (X cancelled, or Y turned onto it - a half blend of turns 180 degrees apart -: the heavier action's
-                        // own rotation, not a basis that collapses the node's geometry)
-                const int a = used[1] && (!used[0] || weights[1] >= weights[0]) ? 1 : 0;
-                for (int c = 0; c < 3; ++c)
-                    x[c] = turned[a] ? own[a][0][c] : node.axes[0][c], y[c] = turned[a] ? own[a][1][c] : node.axes[1][c];
-                norm(x);
-                cross(x, y, z);
-            }
-            norm(z);
-            cross(z, x, y2);
-            for (int c = 0; c < 3; ++c) p.cols[0][c] = x[c], p.cols[1][c] = y2[c], p.cols[2][c] = z[c];
-        }
+        if (anyR) fromQuat(q, p.cols);
         if (anyS) {
             for (int a = 0; a < 2; ++a)
                 if (used[a] && !scaled[a])
@@ -296,7 +293,8 @@ bool MotionBlend::step(int action, float& time, float frames, const std::vector<
         const float next = lastTime + frames;
         from = blend ? lastAction : -1, fromTime = d > 0 && next >= d ? std::fmod(next, d) : next, since = blend ? 0 : kFrames,
         changed = blend;
-        length = kFrames, holdTime = 0;
+        length = kFrames, holdTime = 0, holdFromEnd = false;
+        fromLoopStart = fromLoopEnd = -1.0f;
         lastAction = action;
         if (blend) time = 0;
         lastTime = time;
@@ -308,18 +306,44 @@ bool MotionBlend::step(int action, float& time, float frames, const std::vector<
     }
     // mdl_actctl_prc: the change's frame (k = 1) the old motion under the new, which holds its first
     // frame; the next (k = length) the new alone, still at its first frame; then it runs
-    const float d = from >= 0 && from < int(actions.size()) && actions[size_t(from)].wrap == 2 ? actions[size_t(from)].duration : 0;
-    fromTime += frames;
-    if (d > 0 && fromTime >= d) fromTime = std::fmod(fromTime, d);
+    const float d = from >= 0 && from < int(actions.size()) ? actions[size_t(from)].duration : 0.0f;
+    if (holdFromEnd) {
+        // A one-shot that has just finished must not wrap from its last authored frame to frame zero
+        // while the render thread interpolates the outgoing side of this cross-fade.
+        if (d > 0.0f) fromTime = std::min(fromTime, std::max(d - 1.0f, 0.0f));
+    } else {
+        fromTime += frames;
+        if (fromLoopEnd > fromLoopStart) {
+            const float loopLength = fromLoopEnd - fromLoopStart;
+            if (fromTime >= fromLoopEnd)
+                fromTime = fromLoopStart + std::fmod(fromTime - fromLoopStart, loopLength);
+        } else if (d > 0.0f && fromTime >= d && actions[size_t(from)].wrap == 2) {
+            fromTime = std::fmod(fromTime, d);
+        }
+    }
     since += frames;
     if (since >= length) {
         from = -1;
+        holdFromEnd = false;
+        fromLoopStart = fromLoopEnd = -1.0f;
         lastTime = time;
         return false;
     }
     time = holdTime;
     lastTime = time;
     return true;
+}
+
+float interpolateLoopedTime(float from, float to, float alpha, float loopStart, float loopEnd) {
+    if (loopEnd > loopStart && to < from) {
+        const float wrapped = (loopEnd - from) + (to - loopStart);
+        if (wrapped >= 0.0f && wrapped <= 1.0f) {
+            float t = from + wrapped * std::clamp(alpha, 0.0f, 1.0f);
+            if (t >= loopEnd) t = loopStart + (t - loopEnd);
+            return t;
+        }
+    }
+    return from + (to - from) * alpha;
 }
 
 void computeWorld(const Skeleton& skel, const Action* action, float time, std::vector<Mat4>& world, float loopStart, float loopEnd) {
