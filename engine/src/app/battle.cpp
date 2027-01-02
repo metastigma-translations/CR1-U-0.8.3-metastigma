@@ -1994,7 +1994,7 @@ void victory(App& app) {
 // the class/model-specific slot-10 shot, pair joint slot 0xd, or normal slot 8 is selected. Slot 9 is
 // eligible by the model's actual action table, not by monster size. The pair's second actor keeps its
 // model-specific slot-8 / joint-slot-0xd rule.
-int attackSlot(const App& app, const cr::BattleTurn& t, int k, int model, int cls, bool* inPlace = nullptr) {
+int attackSlot(const App& app, const cr::BattleTurn& t, int k, int model, int cls, bool* inPlace) {
     const App::Battle& b = app.battle;
     const int user = t.actors[0];
     if (inPlace) *inPlace = false;
@@ -2005,12 +2005,15 @@ int attackSlot(const App& app, const cr::BattleTurn& t, int k, int model, int cl
     const App::Battle::Actor* actor = nullptr;
     for (const App::Battle::Actor& candidate : b.actors)
         if (candidate.fighter == t.actors[k]) { actor = &candidate; break; }
-    if (actor && actor->model >= 0 && actor->model < int(b.models.size())) {
-        const LoadedModel& lm = b.models[size_t(actor->model)];
-        const int action9 = battleAction(lm, 9);
-        if (action9 >= 0 && lm.actions[size_t(action9)].duration - 1.0f > 3.0f) {
-            if (inPlace) *inPlace = true;
-            return 9;
+    if (actor) {
+        const auto modelIt = b.models.find(actor->model);
+        if (modelIt != b.models.end()) {
+            const LoadedModel& lm = modelIt->second;
+            const int action9 = battleAction(lm, 9);
+            if (action9 >= 0 && lm.actions[size_t(action9)].duration - 1.0f > 3.0f) {
+                if (inPlace) *inPlace = true;
+                return 9;
+            }
         }
     }
 
