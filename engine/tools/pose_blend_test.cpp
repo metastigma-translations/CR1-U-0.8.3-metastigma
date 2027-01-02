@@ -275,6 +275,12 @@ int main() {
         nextTime = 5.0f;
         bad += !switched.step(1, nextTime, 0.0f, actions) || switched.holdFromEnd ||
                !near(switched.fromLoopStart, -1.0f) || !near(switched.fromLoopEnd, -1.0f);
+        // Switching to another slot that resolves to the same action is not a pose transition.
+        cr::MotionBlend sameAction;
+        sameAction.lastAction = 0;
+        sameAction.change(0, 5.0f, false, actions);
+        bad += sameAction.from != -1 || sameAction.under(actions) != nullptr;
+
         bad += !cr::battleHoldFinishedOneShotForIdle(0, 0, 18.0f, 18.0f);
         bad += cr::battleHoldFinishedOneShotForIdle(0, 0, 17.0f, 18.0f);
         bad += cr::battleHoldFinishedOneShotForIdle(3, 0, 18.0f, 18.0f);
