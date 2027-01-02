@@ -2,6 +2,7 @@
 // Battle data: the monster table and enemy groups from sys.evt (gameapp_init points globals at
 // its header's sections), and the per-map encounter tables of the area files (fldencount_*).
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -57,6 +58,13 @@ struct EncounterTable {
 struct BattleAnim {
     int loopStart = 0, loopEnd = 0, moveStart = 0, moveEnd = 0, hit = 0, hit2 = 0;
 };
+
+// Keep a completed one-shot's final pose under the idle blend instead of wrapping to frame 0.
+inline bool battleHoldFinishedOneShotForIdle(int outgoingNextSlot, int idleSlot,
+                                             float outgoingTime, float outgoingDuration) {
+    return outgoingNextSlot == idleSlot && outgoingDuration > 0.0f &&
+           outgoingTime >= std::max(outgoingDuration, 1.0f);
+}
 constexpr int kBattleAnimSlots = 16; // 13 for most models, up to 15 for the bosses
 
 // A battle camera (sys.evt section 15, 32 bytes; btlcamera_set): eye and target in stage units

@@ -1,9 +1,11 @@
 // The motion cross-fade (mdl_set_act_motion / mdl_actctl_prc / __mceActionSegment_calcBlendTransform)
 // and actions with empty segments past the last node (c111's warp crystal)
 #include "scene/pose.hpp"
+#include "assets/battle_data.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace {
 bool near(float a, float b, float e = 1e-4f) { return std::fabs(a - b) <= e; }
@@ -28,6 +30,24 @@ cr::Action action(float tx, float turn, size_t segments = 1) {
 }
 
 float zTurn(const cr::NodePose& p) { return std::atan2(p.cols[0][1], p.cols[0][0]) / 6.28318530718f; }
+
+// One node with a constant Euler XYZ rotation (turns), keyed at frames 0 and 10.
+cr::Action rotationAction(float x, float y, float z) {
+    cr::Action a;
+    a.duration = 10;
+    a.segments.resize(1);
+    cr::Track r;
+    r.type = 5, r.comps = 3;
+    for (float f : {0.0f, 10.0f}) {
+        cr::Key k;
+        k.time = f, k.mode = 1, k.n = 1;
+        k.v[0] = x, k.v[1] = y, k.v[2] = z;
+        r.keys.push_back(k);
+    }
+    a.segments[0].push_back(r);
+    return a;
+}
+
 } // namespace
 
 int main() {
@@ -152,6 +172,113 @@ int main() {
         flip.segments[0] = {r};
         cr::computeLocalPoses(sk, &flip, 1.0f / 3, mid);
         bad += !near(zTurn(mid[0]), 0.1f / 3);
+    }
+
+
+    // Different axes must blend as a spherical quaternion arc, not as averaged basis columns.
+    {
+        cr::Skeleton blendSkel;
+        blendSkel.nodes.resize(1);
+        const cr::Action rotateX = rotationAction(0.25f, 0, 0); // 90 degrees about X
+        const cr::Action rotateZ = rotationAction(0, 0, 0.25f); // 90 degrees about Z
+        std::vector<cr::NodePose> xPose, zPose, mid;
+        cr::computeLocalPoses(blendSkel, &rotateX, 0, xPose);
+        cr::computeLocalPoses(blendSkel, &rotateZ, 0, zPose);
+        cr::computeBlendedLocalPoses(blendSkel, &rotateX, 0, &rotateZ, 0, 0.5f, mid);
+
+        // Midpoint quaternion = (sqrt(2/3), 1/sqrt(6), 0, 1/sqrt(6)).
+        const float expected[3][3] = {
+            {2.0f / 3, 2.0f / 3, 1.0f / 3},
+            {-2.0f / 3, 1.0f / 3, 2.0f / 3},
+            {1.0f / 3, -2.0f / 3, 2.0f / 3}
+        };
+        for (int c = 0; c < 3; ++c)
+            for (int k = 0; k < 3; ++k)
+                bad += !near(mid[0].cols[c][k], expected[c][k], 2e-4f);
+
+        // Endpoints are exact: weight 0 is the old pose; weight 1 is the new pose.
+        cr::computeBlendedLocalPoses(blendSkel, &rotateX, 0, &rotateZ, 0, 0.0f, mid);
+        for (int c = 0; c < 3; ++c)
+            for (int k = 0; k < 3; ++k)
+                bad += !near(mid[0].cols[c][k], xPose[0].cols[c][k]);
+        cr::computeBlendedLocalPoses(blendSkel, &rotateX, 0, &rotateZ, 0, 1.0f, mid);
+        for (int c = 0; c < 3; ++c)
+            for (int k = 0; k < 3; ++k)
+                bad += !near(mid[0].cols[c][k], zPose[0].cols[c][k]);
+
+        // Match Omega's final sparse-track behavior: a participating first action with no
+        // rotation channel leaves the identity quaternion as the incoming accumulator.
+        cr::Action translationOnly = action(0, 0);
+        translationOnly.segments[0].resize(1);
+        const cr::Action halfX = rotationAction(0.125f, 0, 0); // 45 degrees: identity -> 90-degree X at 50%
+        std::vector<cr::NodePose> halfXPose;
+        cr::computeLocalPoses(blendSkel, &halfX, 0, halfXPose);
+        cr::computeBlendedLocalPoses(blendSkel, &translationOnly, 0, &rotateX, 0, 0.5f, mid);
+        for (int c = 0; c < 3; ++c)
+            for (int k = 0; k < 3; ++k)
+                bad += !near(mid[0].cols[c][k], halfXPose[0].cols[c][k], 2e-4f);
+
+        // If only the second action lacks a rotation channel, the first keyed rotation remains.
+        cr::computeBlendedLocalPoses(blendSkel, &rotateX, 0, &translationOnly, 0, 0.5f, mid);
+        for (int c = 0; c < 3; ++c)
+            for (int k = 0; k < 3; ++k)
+                bad += !near(mid[0].cols[c][k], xPose[0].cols[c][k], 2e-4f);
+
+        // With only one contributing action, it remains its own pose regardless of toWeight.
+        cr::computeBlendedLocalPoses(blendSkel, nullptr, 0, &rotateX, 0, 0.25f, mid);
+        for (int c = 0; c < 3; ++c)
+            for (int k = 0; k < 3; ++k)
+                bad += !near(mid[0].cols[c][k], xPose[0].cols[c][k]);
+
+        // Equivalent near-opposite Z angles must take the short 20-degree path through 180 degrees.
+        const cr::Action plus170 = rotationAction(0, 0, 170.0f / 360.0f);
+        const cr::Action minus170 = rotationAction(0, 0, -170.0f / 360.0f);
+        cr::computeBlendedLocalPoses(blendSkel, &plus170, 0, &minus170, 0, 0.5f, mid);
+        bad += !near(mid[0].cols[0][0], -1.0f, 2e-4f);
+        bad += std::fabs(mid[0].cols[0][1]) > 2e-4f;
+        bad += !near(mid[0].cols[2][2], 1.0f, 2e-4f);
+    }
+
+    // Battle return/get-up cross-fades must hold a finished one-shot on its terminal frame.
+    {
+        std::vector<cr::Action> actions(2);
+        actions[0].duration = 35.0f;
+        actions[1].duration = 24.0f;
+        cr::MotionBlend returning;
+        returning.lastAction = 0;
+        returning.change(1, 35.0f, false, actions);
+        returning.holdFromAtEnd(actions);
+        bad += returning.from != 0 || !returning.holdFromEnd || !near(returning.fromTime, 34.0f);
+        float nextTime = 0.0f;
+        bad += !returning.step(1, nextTime, 1.0f, actions) ||
+               !returning.holdFromEnd || !near(returning.fromTime, 34.0f);
+        bad += returning.step(1, nextTime, 1.0f, actions) ||
+               returning.from != -1 || returning.holdFromEnd;
+
+        // A looping outgoing clip keeps its authored loop bounds during the cross-fade.
+        actions[0].duration = 5.0f;
+        cr::MotionBlend looping;
+        looping.lastAction = 0;
+        looping.change(1, 3.5f, false, actions, 1.0f, 4.0f);
+        bad += !near(looping.fromLoopStart, 1.0f) || !near(looping.fromLoopEnd, 4.0f);
+        nextTime = 0.0f;
+        bad += !looping.step(1, nextTime, 1.0f, actions) || !near(looping.fromTime, 1.5f);
+        bad += !near(cr::interpolateLoopedTime(3.5f, 1.5f, 0.5f, 1.0f, 4.0f), 1.0f);
+        bad += !near(cr::interpolateLoopedTime(3.5f, 1.5f, 0.25f, 1.0f, 4.0f), 3.75f);
+
+        // Detecting a switch inside step() clears stale hold and loop metadata.
+        cr::MotionBlend switched;
+        switched.lastAction = 0;
+        switched.holdFromEnd = true;
+        switched.fromLoopStart = 1.0f;
+        switched.fromLoopEnd = 4.0f;
+        nextTime = 5.0f;
+        bad += !switched.step(1, nextTime, 0.0f, actions) || switched.holdFromEnd ||
+               !near(switched.fromLoopStart, -1.0f) || !near(switched.fromLoopEnd, -1.0f);
+        bad += !cr::battleHoldFinishedOneShotForIdle(0, 0, 18.0f, 18.0f);
+        bad += cr::battleHoldFinishedOneShotForIdle(0, 0, 17.0f, 18.0f);
+        bad += cr::battleHoldFinishedOneShotForIdle(3, 0, 18.0f, 18.0f);
+        bad += cr::battleHoldFinishedOneShotForIdle(0, 0, 18.0f, 0.0f);
     }
 
     std::printf("pose blend: weighted sum, slerp, 2-frame change, changes in the frame, cuts, sub-frame steps, loop boundary, a turn keyed "

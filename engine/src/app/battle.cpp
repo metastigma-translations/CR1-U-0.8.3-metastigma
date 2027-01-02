@@ -82,6 +82,8 @@ int battleMaxFrame(App& app, int fighter, int slot) {
 }
 
 // Plays action slot `slot` from its start; `then` >= 0 follows it once it ends (else it loops).
+void actorLoopRange(App& app, const App::Battle::Actor& a, float& start, float& end);
+
 // mdl_set_act_motion / _nextanm / _loop (2.2.0 10270-10345, 9805-9853): the slot already playing (the
 // model's +0x564 against the slot asked for) goes on as it is - _loop's only clears its follower -;
 // another blends in over 2 frames from this frame (MotionBlend::change: the old at its next frame
@@ -93,9 +95,10 @@ void playSlot(App& app, App::Battle::Actor& a, int slot, int then, bool cut) {
         if (then == -1) a.then = -1;
         return;
     }
-    const int oldAction = a.action;
-    const float oldEnd = oldAction >= 0 && oldAction < int(lm.actions.size()) ? lm.actions[size_t(oldAction)].duration - 1 : 0;
-    const float oldTime = std::clamp(a.time, 0.0f, std::max(oldEnd, 0.0f)); // (its frame as this frame would show it)
+    const int outgoingAction = a.action, outgoingNextSlot = a.then;
+    const float outgoingTime = a.time;
+    float outgoingLoopStart = -1.0f, outgoingLoopEnd = -1.0f;
+    actorLoopRange(app, a, outgoingLoopStart, outgoingLoopEnd);
     slot = realSlot(lm, slot);
     a.slot = slot;
     a.action = battleAction(lm, slot);
@@ -107,7 +110,12 @@ void playSlot(App& app, App::Battle::Actor& a, int slot, int then, bool cut) {
     a.then = then;
     a.castRest = false;
     a.loopFrom = a.loopTo = -1;
-    a.blend.change(a.action, oldTime, cut, lm.actions);
+    a.blend.change(a.action, outgoingTime, cut, lm.actions, outgoingLoopStart, outgoingLoopEnd);
+    const float outgoingDuration = outgoingAction >= 0 && outgoingAction < int(lm.actions.size())
+                                       ? lm.actions[size_t(outgoingAction)].duration : 0.0f;
+    if (a.slot == btlui::kSlotReturn ||
+        cr::battleHoldFinishedOneShotForIdle(outgoingNextSlot, btlui::kSlotIdle, outgoingTime, outgoingDuration))
+        a.blend.holdFromAtEnd(lm.actions);
 }
 
 // _mdl_set_act_nextanm(model, 0) (2.2.0 9079-9091): the slot playing keeps on, its loop cleared, and
@@ -3580,11 +3588,15 @@ void drawBattle(App& app, float dt) {
                         }
                     }
                     // (the two-frame cross-fade steps at 20 Hz too: its weight and the old motion's frame between)
-                    if (p0.blend.from >= 0 && p0.blend.from == p1.blend.from && p0.blend.lastAction == p1.blend.lastAction &&
-                        p0.blend.length == p1.blend.length && p1.blend.since > p0.blend.since && p1.blend.since - p0.blend.since <= 1.0f) {
+                    if (p0.blend.from >= 0 && p0.blend.from == p1.blend.from &&
+                        p0.blend.lastAction == p1.blend.lastAction && p0.blend.length == p1.blend.length &&
+                        p0.blend.fromLoopStart == p1.blend.fromLoopStart && p0.blend.fromLoopEnd == p1.blend.fromLoopEnd &&
+                        p0.blend.holdFromEnd == p1.blend.holdFromEnd && p1.blend.since > p0.blend.since &&
+                        p1.blend.since - p0.blend.since <= 1.0f) {
                         a.blend = p1.blend;
                         a.blend.since = p0.blend.since + (p1.blend.since - p0.blend.since) * bk;
-                        a.blend.fromTime = p0.blend.fromTime + (p1.blend.fromTime - p0.blend.fromTime) * bk;
+                        a.blend.fromTime = cr::interpolateLoopedTime(p0.blend.fromTime, p1.blend.fromTime, bk,
+                                                                      p1.blend.fromLoopStart, p1.blend.fromLoopEnd);
                     }
                 } else if (p1.action >= 0 && p1.blend.from == p0.action && p1.blend.lastAction == p1.action &&
                            p1.blend.since <= 1e-4f && p1.blend.length > 0) {
@@ -3592,7 +3604,15 @@ void drawBattle(App& app, float dt) {
                     a.blend = p1.blend;
                     a.blend.since = -1.0f + bk;
                     const float fromDelta = p1.blend.fromTime - p0.time;
-                    if (fromDelta >= 0.0f && fromDelta <= 1.0f) a.blend.fromTime = p0.time + fromDelta * bk;
+                    if (fromDelta >= 0.0f && fromDelta <= 1.0f)
+                        a.blend.fromTime = p0.time + fromDelta * bk;
+                    else if (fromDelta < 0.0f && p1.blend.fromLoopEnd > p1.blend.fromLoopStart) {
+                        const float wrapped = (p1.blend.fromLoopEnd - p0.time) +
+                                              (p1.blend.fromTime - p1.blend.fromLoopStart);
+                        if (wrapped >= 0.0f && wrapped <= 1.0f)
+                            a.blend.fromTime = cr::interpolateLoopedTime(p0.time, p1.blend.fromTime, bk,
+                                                                         p1.blend.fromLoopStart, p1.blend.fromLoopEnd);
+                    }
                 }
             }
         }
