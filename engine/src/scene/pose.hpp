@@ -56,6 +56,9 @@ struct MotionBlend {
     // _mdl_set_act_nextanm2: the action bound with no controllers) shows the new at 0 at once
     void change(int action, float oldTime, bool cut, const std::vector<Action>& actions,
                 float outgoingLoopStart = -1.0f, float outgoingLoopEnd = -1.0f) {
+        // Match Omega's begin(): a slot alias that resolves to the same action must not
+        // discard an already-running under-motion or its sub-frame blend progress.
+        if (!cut && action == lastAction) return;
         const bool blend = !cut && action != lastAction && lastAction >= 0 &&
                            lastAction < int(actions.size()) && action >= 0 && action < int(actions.size());
         from = blend ? lastAction : -1, fromTime = oldTime, changed = blend;
