@@ -84,7 +84,7 @@ int main() {
         problems += !completed;
         std::printf("audio lifecycle: fade survives background %s, finishes in foreground %s; %d problems\n",survived?"yes":"NO",completed?"yes":"NO",problems);
     }
-    std::filesystem::remove(file); std::filesystem::remove(folder);
+    std::filesystem::remove_all(folder);
     SDL_Quit();
     return problems ? 1 : 0;
 }
