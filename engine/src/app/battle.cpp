@@ -110,11 +110,14 @@ void playSlot(App& app, App::Battle::Actor& a, int slot, int then, bool cut) {
     a.then = then;
     a.castRest = false;
     a.loopFrom = a.loopTo = -1;
+    const bool actionChanged = a.action != a.blend.lastAction;
     a.blend.change(a.action, outgoingTime, cut, lm.actions, outgoingLoopStart, outgoingLoopEnd);
     const float outgoingDuration = outgoingAction >= 0 && outgoingAction < int(lm.actions.size())
                                        ? lm.actions[size_t(outgoingAction)].duration : 0.0f;
-    if (a.slot == btlui::kSlotReturn ||
-        cr::battleHoldFinishedOneShotForIdle(outgoingNextSlot, btlui::kSlotIdle, outgoingTime, outgoingDuration))
+    // Omega starts the return-only terminal hold only when the slot resolves to a new action.
+    // A repeated/aliased slot must leave an existing under-motion and its loop/hold state intact.
+    if (actionChanged && (a.slot == btlui::kSlotReturn ||
+        cr::battleHoldFinishedOneShotForIdle(outgoingNextSlot, btlui::kSlotIdle, outgoingTime, outgoingDuration)))
         a.blend.holdFromAtEnd(lm.actions);
 }
 
