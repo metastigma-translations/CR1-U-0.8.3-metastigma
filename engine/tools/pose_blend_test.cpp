@@ -281,6 +281,18 @@ int main() {
         sameAction.change(0, 5.0f, false, actions);
         bad += sameAction.from != -1 || sameAction.under(actions) != nullptr;
 
+        // Omega's battle-slot begin() leaves an active transition intact when a new slot
+        // resolves to the same action; it must not drop the outgoing pose for one frame.
+        cr::MotionBlend repeatedSameAction;
+        repeatedSameAction.lastAction = 0;
+        repeatedSameAction.change(1, 3.0f, false, actions);
+        repeatedSameAction.since = 0.5f;
+        repeatedSameAction.change(1, 4.0f, false, actions);
+        bad += repeatedSameAction.from != 0 || !near(repeatedSameAction.fromTime, 3.0f) ||
+               !near(repeatedSameAction.since, 0.5f);
+        repeatedSameAction.change(1, 4.0f, true, actions); // a hard cut still clears it
+        bad += repeatedSameAction.from != -1 || !near(repeatedSameAction.since, cr::MotionBlend::kFrames);
+
         bad += !cr::battleHoldFinishedOneShotForIdle(0, 0, 18.0f, 18.0f);
         bad += cr::battleHoldFinishedOneShotForIdle(0, 0, 17.0f, 18.0f);
         bad += cr::battleHoldFinishedOneShotForIdle(3, 0, 18.0f, 18.0f);
