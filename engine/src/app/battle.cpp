@@ -2197,7 +2197,7 @@ void startTurn(App& app) {
         // (the joint 0xd's second stays at home, turned to the target: mdl_ang_y(it, target), no setpos)
         const bool joint = t.kind == cr::kCmdAttack && k == 1 && slot == 0xd;
         // (slot 10's shot is fired from home, turned to the target: _btlact_attack_init's 0x6a4 / 0x708 set no move)
-        const bool moves = melee && !joint && !(t.kind == cr::kCmdAttack && slot == 10);
+        const bool moves = melee && !inPlace && !joint && !(t.kind == cr::kCmdAttack && slot == 10);
         if (target >= 0 && t.kind == cr::kCmdAttack && !moves && !inPlace) faceFighter(app, *u, target); // (gene_init / item_init turn no one)
         u->turnHome = false, u->approached = false;
         if ((t.kind == cr::kCmdGene || t.kind == cr::kCmdItem) && !melee) {
