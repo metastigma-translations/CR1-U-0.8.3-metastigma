@@ -2259,9 +2259,11 @@ void showStrike(App& app) {
     App::Battle& b = app.battle;
     const int ue = b.turn.actors[0] >= 0 ? b.rules.f[size_t(b.turn.actors[0])].element : 0;
     for (const cr::BattleHit& h : b.turn.hits) {
-        if (h.own || h.target < 0) continue;
+        if (h.own || h.target < 0 || h.mp || h.type == cr::kHitQuiet) continue;
         if (App::Battle::Actor* a = battleActor(app, h.target); a && h.amount > 0 && a->slot != btlui::kSlotGuard)
-            playSlot(app, *a, btlui::kSlotHit, btlui::kSlotIdle, true);
+            // The early per-strike reaction uses the normal next-action blend. The final hit's
+            // showHits path owns the native hard cut; restarting it here makes paired strikes pop.
+            playSlot(app, *a, btlui::kSlotHit, btlui::kSlotIdle);
         if (h.type == cr::kHitGuard) continue;
         if (h.type == cr::kHitCritical) spawnEffect(app, effects::kCritical, h.target), app.sound.play(0x56);
         else if (ue > 0) spawnEffect(app, 0x25 + 3 * ue, h.target), app.sound.play(0x74 + uint32_t(ue));
