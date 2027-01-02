@@ -2067,11 +2067,16 @@ void stepAttackShot(App& app) {
 void startAttackReturn(App& app, App::Battle::Actor& a) {
     playSlot(app, a, btlui::kSlotReturn, btlui::kSlotIdle);
     const cr::BattleAnim ra = app.battleData.anim(a.modelId, btlui::kSlotReturn);
-    a.from = a.pos;
-    a.to = a.home;
-    a.moveFrom = ra.moveEnd > ra.moveStart ? ra.moveStart : 0;
-    a.moveTo = ra.moveEnd > ra.moveStart ? ra.moveEnd : std::max(1, int(actorDuration(app, a)));
-    if (a.approached) turnOver(a, a.approachYaw, float(std::max(1, ra.moveEnd > ra.moveStart ? int(ra.moveEnd) : a.moveTo)));
+    // Return movement is authored per model. Without an explicit window, keep the actor in place:
+    // extending the move over the whole clip creates a one-frame pop for models with no return path.
+    if (ra.moveEnd > ra.moveStart) {
+        a.from = a.pos;
+        a.to = a.home;
+        a.moveFrom = ra.moveStart;
+        a.moveTo = ra.moveEnd;
+    } else
+        a.moveFrom = a.moveTo = 0;
+    if (a.approached) turnOver(a, a.approachYaw, float(ra.moveEnd > ra.moveStart ? ra.moveEnd - ra.moveStart : 1));
     a.turnHome = false;
 }
 
