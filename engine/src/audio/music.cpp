@@ -304,6 +304,7 @@ void MusicPlayer::command(uint32_t v) {
         impl_->closeOgg();
         impl_->external = ExternalMusic();
         impl_->externalBuf.clear();
+        impl_->vita = false;
         track_ = -1;
     };
     if (v & 0x20000000) { stopNow(); return; }
@@ -329,6 +330,7 @@ void MusicPlayer::command(uint32_t v) {
             stopNow();
             Impl& m = *impl_;
             m.external = std::move(replacement);
+            m.vita = false;
             m.finished = false;
             SDL_AudioSpec spec{SDL_AUDIO_S16, m.external.channels(), m.external.rate()};
             m.stream = SDL_CreateAudioStream(&spec, nullptr);
@@ -442,7 +444,10 @@ void MusicPlayer::update(float dt) {
         fade_ += fadeStep_ * dt * cr::kFramesPerSecond; // (a fade counts game frames)
         if (fade_ <= 0) { SDL_DestroyAudioStream(impl_->stream); impl_->stream = nullptr; track_ = -1; fade_ = 1; fadeStep_ = 0; return; }
     }
-    SDL_SetAudioStreamGain(impl_->stream, volume_ * std::clamp(fade_, 0.0f, 1.0f));
+    // Native CR1 tracks retain the game's 0.2 attenuation. Replacements use the
+    // independent Master x Music gain, matching the proven Omega implementation.
+    const float gain = impl_->external.opened() ? externalVolume_ : volume_;
+    SDL_SetAudioStreamGain(impl_->stream, gain * std::clamp(fade_, 0.0f, 1.0f));
     Impl& m = *impl_;
     if (m.external.opened()) {
         const int ahead = m.external.rate() * m.external.channels() * int(sizeof(int16_t)) / 2;
