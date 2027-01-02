@@ -12,6 +12,9 @@ licences, kept beside them in `engine/third_party/`:
 | `fidelityfx/` | AMD FSR SDK 2.4.0's FSR 3.1.6 GPU passes (SDK 1.1.4's GLSL core) | MIT (`LICENSE.txt`) |
 | `ffx/` | AMD FSR SDK 2.4.0's FSR API headers: the interface of AMD's Vulkan DLLs (FSR 4; the DLLs aren't here) | MIT (each file's header) |
 | `stb/` | stb_truetype and stb_vorbis 1.22 (commit 1ee679c; the Android release's Ogg Vorbis music) by Sean Barrett | MIT / public domain (in the files) |
+| `dr_flac.h` | dr_flac by David Reid (external FLAC music) | MIT-0 (`dr_flac.LICENSE.txt`; full notice in header) |
+| `dr_mp3.h` | dr_mp3 by David Reid (external MP3 music; based on minimp3) | MIT-0 / public domain (notices in header) |
+| `minimp4.h` | minimp4 by lieff (MP4/M4A demultiplexing) | CC0-1.0 (`minimp4.LICENSE.txt`) |
 | `cgltf/` | cgltf 1.13 by Johannes Kuhlmann - reads the HD models (glTF 2.0) | MIT (in the file) |
 | `stb/stb_image.h`, `stb/stb_image_write.h` | stb_image 2.30 (PNG and JPEG only) and stb_image_write 1.16 by Sean Barrett - the HD models' pictures, read and written (`gltf_libs.c` builds them with cgltf) | public domain / MIT (in the files) |
 
@@ -37,6 +40,7 @@ repository; in the CI artifacts):
 | [SDL 3.5.0](https://github.com/libsdl-org/SDL) (its development branch at 59ccf612, linked in statically) | zlib |
 | [zlib 1.3.1](https://github.com/madler/zlib) (Windows, Android) | zlib |
 | [libarchive 3.8.11](https://github.com/libarchive/libarchive) (Windows, macOS: the setup reads a Vita dump's .rar, .7z, .zip, .vpk) | BSD-2-Clause |
+| [libogg 1.3.6](https://github.com/xiph/ogg), [libopus 1.5.2](https://github.com/xiph/opus), [opusfile 0.12](https://github.com/xiph/opusfile) (Ogg Opus replacements) | BSD-3-Clause |
 
 Carried by the macOS `.app` (Contents/Frameworks, from the LunarG Vulkan SDK; their licence texts in
 Contents/Resources/licenses): the [Vulkan loader](https://github.com/KhronosGroup/Vulkan-Loader) and

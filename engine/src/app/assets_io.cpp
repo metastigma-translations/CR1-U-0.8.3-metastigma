@@ -890,12 +890,12 @@ void showModel(App& app, int index) {
 }
 
 // Mixer: master scales the three channels; saved to settings.ini in the user's save folder.
-// _sound_init (2.2.0 0xab6c): the BGM plays at 0.2 of its option (G+0x3a428 = 20), sound effects at
-// 0.3 (G+0x3a42c = 30), voices at 1.0 (__voice_resume) - the original's balance, scaled up together
-// so the loudest channel the data has (the voices, else the effects) reaches full gain
+// Native BGM keeps the original 0.2 attenuation; external replacements use Master x Music
+// directly, as in the working Omega implementation. SFX and voices retain their CR1 gains.
 void applyMix(App& app) {
     const float m = app.mix.master / 100.0f, k = app.sound.hasVoices() ? 1.0f : 1.0f / 0.3f;
     app.music.setVolume(m * k * 0.2f * app.mix.music / 100.0f);
+    app.music.setExternalVolume(m * app.mix.music / 100.0f);
     app.sound.setVolumes(m * k * 0.3f * app.mix.effects / 100.0f, m * k * app.mix.voice / 100.0f);
     app.sound.setVoiceStandIns(app.mix.voice == 0 || !app.sound.hasVoices()); // (__effplay's 0x10000 sounds)
 }
