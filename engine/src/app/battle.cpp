@@ -3060,9 +3060,12 @@ void stepBattle(App& app) {
                 const int next = a.then;
                 const bool back = next == btlui::kSlotReturn;
                 const bool directNext = a.thenDirect;
-                if (back && b.turnOn && b.attackBackAt > b.turnFrame) { // (this frame's count is yet to come)
-                    // the swing's nextanm 0: it stands at its spot till _btlact_attack's count sends it back
-                    playSlot(app, a, btlui::kSlotIdle, -1);
+                if (cr::battleHoldAttackForDelayedReturn(next, btlui::kSlotReturn, b.turnOn,
+                                                              b.attackBackAt, b.turnFrame)) {
+                    // The swing has finished, but its battle counter has not released the return yet.
+                    // Hold the final attack frame; an intermediate idle motion makes the weapon twitch.
+                    a.then = -3; // stepBattle pins a one-shot at its last frame until the return is released.
+                    a.thenDirect = false;
                     a.moveFrom = a.moveTo = 0;
                 } else if (back) startAttackReturn(app, a); // (a melee gene's: back as its clip ends)
                 else if (directNext) playSlotDirect(app, a, next, -1);
