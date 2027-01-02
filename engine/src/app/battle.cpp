@@ -2021,7 +2021,7 @@ int attackSlot(const App& app, const cr::BattleTurn& t, int k, int model, int cl
 
 // _btlact_attack_init's counts (2.2.0 0x15548) for _btlact_attack (0x164a8), which ends the attack by them, not by
 // its clips: que +8 and the state it counts in -
-//  - 0x76c, a monster over size 3 swinging 9 where it stands (10669-10687): slot 9's max frame
+//  - 0x76c, an in-place slot-9 action (native model-table selection): slot 9's max frame
 //    (_btlanm_get_max_frm), then 0x406 counts 10 (11515-11519) and 1999 10;
 //  - 0x6a4, slot 10's shot (10703-10708 / 10944-10950): slot 10's hit frame (FUN_00041bd8) - 2, SE 0x51 at count 13
 //    (11291-11296), then 0x6ae (11298-11310): SE 0x52 and effect 0x16 on the user, slot 10's max frame - the count
