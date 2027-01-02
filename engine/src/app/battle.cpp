@@ -93,6 +93,7 @@ void playSlot(App& app, App::Battle::Actor& a, int slot, int then, bool cut, boo
     const LoadedModel& lm = app.battle.models[a.model];
     if (!cut && a.action >= 0 && a.slot == slot) {
         if (then == -1) a.then = -1;
+        a.thenDirect = directNext;
         return;
     }
     const int outgoingAction = a.action, outgoingNextSlot = a.then;
@@ -132,6 +133,7 @@ void playSlotDirect(App& app, App::Battle::Actor& a, int slot, int then) {
 void endIntoIdle(App::Battle::Actor& a) {
     if (a.action >= 0 && a.slot == btlui::kSlotIdle) return;
     a.then = btlui::kSlotIdle;
+    a.thenDirect = false;
     a.loopFrom = a.loopTo = -1;
 }
 
@@ -1726,10 +1728,10 @@ void stagedHit(App& app) {
     case 432:
         for (int k : turnTargets(b.turn)) spawnEffect(app, 0x5c, k);
         app.sound.play(0x7e);
-        if (u) u->then = btlui::kSlotIdle; // mdl_set_act_nextanm: the loop plays out, then stands
+        if (u) u->then = btlui::kSlotIdle, u->thenDirect = false; // mdl_set_act_nextanm: the loop plays out, then stands
         break;
     case 435:
-        if (u) u->then = btlui::kSlotIdle;
+        if (u) u->then = btlui::kSlotIdle, u->thenDirect = false;
         break;
     case 436: startQuake(app, 10, 100, 0, 10, false); break;
     default: break;
@@ -1988,12 +1990,10 @@ void victory(App& app) {
 
 } // namespace btlvoice
 
-// _btlact_attack_init (2.2.0 0x15548; 10669-10760, ARM 0x15964..0x15b48; 10833-10960): an attack's
-// swing slot. A user over size 3 (its def +0x1a) swings 9 where it stands (state 0x76c); a member of
-// model 7 (+0xa6) or with a class-10 action (+0x17), or an enemy of model 0x28..0x2a / 0x57 / 0x58,
-// 10; model 6 in pair mode (+0xae8) or 0x55 / 0x56 in an enemy pair (+0xaec) 0xd; anyone else 8 -
-// a monster's class-10 action and 302 / 303's class 9 aren't read. The pair's second (unit 1 / 3)
-// swings 8 at its own spot, or with model 7 / 0x57 / 0x58 the joint 0xd beside the first's.
+// _btlact_attack_init: a model with a loaded, full-length slot-9 action uses it in place; otherwise
+// the class/model-specific slot-10 shot, pair joint slot 0xd, or normal slot 8 is selected. Slot 9 is
+// eligible by the model's actual action table, not by monster size. The pair's second actor keeps its
+// model-specific slot-8 / joint-slot-0xd rule.
 int attackSlot(const App& app, const cr::BattleTurn& t, int k, int model, int cls, bool* inPlace = nullptr) {
     const App::Battle& b = app.battle;
     const int user = t.actors[0];
@@ -2198,7 +2198,7 @@ void startTurn(App& app) {
         const bool joint = t.kind == cr::kCmdAttack && k == 1 && slot == 0xd;
         // (slot 10's shot is fired from home, turned to the target: _btlact_attack_init's 0x6a4 / 0x708 set no move)
         const bool moves = melee && !inPlace && !joint && !(t.kind == cr::kCmdAttack && slot == 10);
-        if (target >= 0 && t.kind == cr::kCmdAttack && !moves && !inPlace) faceFighter(app, *u, target); // (gene_init / item_init turn no one)
+        if (target >= 0 && t.kind == cr::kCmdAttack) faceFighter(app, *u, target); // (gene_init / item_init turn no one)
         u->turnHome = false, u->approached = false;
         if ((t.kind == cr::kCmdGene || t.kind == cr::kCmdItem) && !melee) {
             // _btlact_gene_init / _btlact_item_init (0x3ef28 / 0x4033c): _mdl_set_act_motion_loop(slot, 2,
@@ -3304,7 +3304,7 @@ void stepBattle(App& app) {
                 const cr::Fighter& fw = b.rules.f[size_t(std::clamp(who, 0, 4))];
                 if (b.turn.kind == cr::kCmdGene && !fw.alive()) continue; // (the gene's _IsDead; the item's none)
                 if (autoguardPose(app, who)) continue; // (_btlact_autoguard: a guarding user back in its guard, 38489)
-                u->then = btlui::kSlotIdle, u->castRest = true;
+                u->then = btlui::kSlotIdle, u->thenDirect = false, u->castRest = true;
                 u->loopFrom = u->loopTo = -1;
             }
         if (b.hitsShown) {
