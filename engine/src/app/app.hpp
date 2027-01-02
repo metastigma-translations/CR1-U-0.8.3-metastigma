@@ -815,6 +815,7 @@ struct App {
             float scale = 1;               // the model's size (the pair's 1: btl_main's 0.5 at +0x540 is its yaw, half a turn)
             int fighter = -1;              // BattleRules::f index: 0, 1 the pair, 2..4 the enemies
             int then = -1;                 // the slot after this one ends (-1 loop, -2 hold the last frame)
+            bool thenDirect = false;        // native DF4 >= 0x2710: install the next slot without a blend
             cr::MotionBlend blend;         // mdl_set_act_motion_nextanm's 2-frame cross-fade into a new slot
             cr::Vec3 home, from, to;       // its place; a move (btlmove_setpos) from -> to
             float homeYaw = 0;
